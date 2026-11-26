@@ -2140,7 +2140,7 @@
       }
       for (let i = 0; i < frames; i++) {
         if (god && player) player.invuln = 30;
-        if (QS.has('kill') && player) { killPlayer(); }
+        if (QS.has('kill') && i === 0 && player) { killPlayer(); }
         if (bot) {
           input.right = true;
           input.run = true;
