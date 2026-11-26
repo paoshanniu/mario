@@ -174,7 +174,7 @@
   const WALK = 1.75;
   const RUN = 3.05;
   const ACC = 0.3;
-  const JUMP_V = 7.35;
+  const JUMP_V = 7.8;
   const COYOTE = 6;
   const JUMP_BUF = 8;
   const BUMP_T = 10;
@@ -594,7 +594,9 @@
 
   window.addEventListener('blur', function () {
     input.left = input.right = input.jump = input.run = false;
-    if (state === 'play') { pausedFrom = 'play'; state = 'paused'; }
+  });
+  if (document.addEventListener) document.addEventListener('visibilitychange', function () {
+    if (document.hidden && state === 'play') { pausedFrom = 'play'; state = 'paused'; }
   });
 
   // 触屏按键
@@ -602,8 +604,17 @@
   if (pad) {
     Array.prototype.forEach.call(pad.querySelectorAll('[data-act]'), function (el) {
       const act = el.getAttribute('data-act');
+      const off = function (e) {
+        if (e && e.cancelable) e.preventDefault();
+        el.classList.remove('on');
+        el._pid = null;
+        if (act === 'jump') input.jump = false;
+        else if (act === 'run') input.run = false;
+        else input[act] = false;
+      };
       const on = function (e) {
         e.preventDefault();
+        el._pid = e.pointerId;
         el.classList.add('on');
         Sound.ensure();
         if (state === 'title' || state === 'gameover' || state === 'win') { enterImmersive(); startGame(); }
@@ -612,19 +623,27 @@
         else if (act === 'run') { input.runPressed = true; input.run = true; }
         else input[act] = true;
       };
-      const off = function (e) {
-        e.preventDefault();
-        el.classList.remove('on');
-        if (act === 'jump') input.jump = false;
-        else if (act === 'run') input.run = false;
-        else input[act] = false;
-      };
       el.addEventListener('pointerdown', on);
       el.addEventListener('pointerup', off);
       el.addEventListener('pointercancel', off);
-      el.addEventListener('pointerleave', off);
       el.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+      // 注意：不监听 pointerleave —— 手指轻微滑动会误判松手，导致起跳被截断（跳不高）
     });
+    // 手指滑出按钮后松手：按 pointerId 精确释放，避免误松
+    const releasePad = function (e) {
+      Array.prototype.forEach.call(pad.querySelectorAll('[data-act]'), function (el) {
+        if (el._pid != null && el._pid === e.pointerId) {
+          el._pid = null;
+          el.classList.remove('on');
+          const a = el.getAttribute('data-act');
+          if (a === 'jump') input.jump = false;
+          else if (a === 'run') input.run = false;
+          else input[a] = false;
+        }
+      });
+    };
+    window.addEventListener('pointerup', releasePad);
+    window.addEventListener('pointercancel', releasePad);
   }
   if (('ontouchstart' in window) || (navigator.maxTouchPoints > 0)) {
     document.body.classList.add('touch');
@@ -1001,7 +1020,7 @@
       Sound.jump();
     }
     if (input.jumpBuffer > 0) input.jumpBuffer--;
-    if (!input.jump && p.vy < -3.1) p.vy = -3.1;
+    if (!input.jump && p.vy < -4.6) p.vy = -4.6;
 
     p.vy += GRAV;
     if (p.vy > MAX_FALL) p.vy = MAX_FALL;
@@ -2288,6 +2307,56 @@
       const frames = parseInt(QS.get('frames') || '240', 10);
       const bot = QS.get('bot') !== '0';
       const god = QS.has('god');
+      const probe = QS.get('probe');
+      let probeInfo = null;
+      if (probe === 'jump' && player) {
+        // 按住跳，记录最高点；再检查能否落到 1 格高的砖上
+        const y0 = player.y;
+        let minY = y0, landRow = -1;
+        for (let i = 0; i < 90; i++) {
+          input.jump = true;
+          if (i === 0) input.jumpBuffer = JUMP_BUF;
+          update();
+          if (player.y < minY) minY = player.y;
+        }
+        input.jump = false;
+        for (let i = 0; i < 90; i++) { update(); if (player.onGround) { landRow = Math.floor((player.y + player.h) / TILE); break; } }
+        probeInfo = { h0: y0, peak: minY, rise: y0 - minY, landRow: landRow, ground: GROUND_ROW };
+      }
+      if (probe === 'tap' && player) {
+        // 只按 1 帧的短跳
+        const y0 = player.y;
+        let minY = y0;
+        for (let i = 0; i < 60; i++) {
+          input.jump = (i === 0);
+          if (i === 0) input.jumpBuffer = JUMP_BUF;
+          update();
+          if (player.y < minY) minY = player.y;
+        }
+        probeInfo = { tapRise: y0 - minY };
+      }
+      if (probe === 'wall' && player) {
+        // 找一格高的台阶，从左边起跳看能不能站上去
+        let tc = -1;
+        for (let c = 5; c < level.w - 6; c++) {
+          if (isSolid(c, GROUND_ROW - 1) && !isSolid(c, GROUND_ROW - 2) && !isSolid(c, GROUND_ROW - 3)) { tc = c; break; }
+        }
+        if (tc > 0) {
+          player.x = (tc - 3) * TILE;
+          player.y = GROUND_ROW * TILE - player.h;
+          player.vx = 0; player.vy = 0; player.onGround = true;
+          let landed = -1;
+          for (let i = 0; i < 150; i++) {
+            input.right = true; input.run = true;
+            input.jump = true;
+            if (i === 0) input.jumpBuffer = JUMP_BUF;
+            update();
+            if (player.onGround) { landed = Math.floor((player.y + player.h) / TILE); break; }
+          }
+          input.right = input.run = input.jump = false;
+          probeInfo = { col: tc, landedRow: landed, want: GROUND_ROW - 1, ok: landed === GROUND_ROW - 1 };
+        } else probeInfo = { col: -1 };
+      }
       if (QS.has('tp') && player) {
         player.x = level.flagX * TILE - 72;
         player.y = (GROUND_ROW - 3) * TILE;
@@ -2313,11 +2382,12 @@
       else if (sc === 'paused') { pausedFrom = 'play'; state = 'paused'; }
       render();
       const st = window.__mario.getState();
-      document.title = 'OK|' + st.state + '|x=' + Math.round(st.x) + '|score=' + st.score;
+      document.title = 'OK|' + st.state + '|x=' + Math.round(st.x) + '|score=' + st.score
+        + (probeInfo ? '|PROBE ' + JSON.stringify(probeInfo) : '');
       const d = document.createElement('div');
       d.id = 'diag';
       d.style.display = 'none';
-      d.textContent = 'OK ' + JSON.stringify(st);
+      d.textContent = 'OK ' + JSON.stringify(st) + (probeInfo ? ' ' + JSON.stringify(probeInfo) : '');
       document.body.appendChild(d);
     } catch (err) {
       document.title = 'ERR|' + err.message;
