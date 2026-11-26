@@ -68,22 +68,59 @@
   }
   body.touch #tip { display: none; }
 
-  /* 竖屏提示（触屏且竖屏时出现） */
+  /* 竖屏提示（触屏且竖屏时出现，可点） */
   #rotate {
     position: absolute; left: 50%; top: 8px; transform: translateX(-50%);
     display: none; align-items: center; gap: 6px;
-    padding: 5px 12px; border-radius: 999px; white-space: nowrap;
-    background: rgba(255,214,90,.14); border: 1px solid rgba(255,214,90,.4);
+    padding: 6px 14px; border-radius: 999px; white-space: nowrap;
+    background: rgba(255,214,90,.16); border: 1px solid rgba(255,214,90,.45);
     color: #ffd75e; font-size: 12px; font-weight: 700; z-index: 6;
+    cursor: pointer; font-family: inherit;
   }
   @media (orientation: portrait) { body.touch #rotate { display: flex; } }
+
+  /* 竖屏引导卡 */
+  #hint {
+    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(4,6,14,.9); z-index: 30; padding: 18px;
+  }
+  #hint.show { display: flex; }
+  #hint .card {
+    width: 100%; max-width: 330px; background: #121a2c;
+    border: 1px solid rgba(255,255,255,.14); border-radius: 16px;
+    padding: 18px 16px 14px; text-align: center;
+    box-shadow: 0 20px 60px rgba(0,0,0,.6);
+  }
+  #hint h3 { margin: 0 0 8px; font-size: 17px; color: #ffd93b; font-weight: 900; }
+  #hint p { margin: 0 0 14px; font-size: 12px; line-height: 1.7; color: #b7c2db; }
+  #hint button {
+    display: block; width: 100%; margin: 8px 0 0; height: 40px; border-radius: 10px;
+    border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.08); color: #fff;
+    font: 700 13px/1 "Microsoft YaHei", "PingFang SC", sans-serif; cursor: pointer;
+  }
+  #hint button.primary { background: #ffd93b; color: #2a2000; border-color: #ffd93b; }
+  #hint button.ghost { background: transparent; color: #97a3bd; border-color: rgba(255,255,255,.1); }
+
+  /* 强制横屏：手机系统锁定竖屏时的兜底（把整个 #app 转 90°） */
+  body.force-land #app {
+    position: fixed; top: 0; left: 0;
+    width: 100vh; height: 100vw;
+    width: 100dvh; height: 100dvw;
+    transform-origin: 0 0;
+    transform: translateX(100vw) rotate(90deg);
+  }
+  body.force-land.flip #app {
+    transform: translateY(100vh) rotate(-90deg);
+    transform: translateY(100dvh) rotate(-90deg);
+  }
+  body.force-land #hint { display: none; }
 </style>
 </head>
 <body>
   <div id="app">
     <div id="stage">
       <canvas id="game" width="480" height="272"></canvas>
-      <div id="rotate">↻ 横屏画面更大</div>
+      <div id="rotate" role="button" tabindex="0">📱 点这里横屏玩</div>
     </div>
 
     <div id="bar">
@@ -107,6 +144,16 @@
     </div>
 
     <div id="tip">电脑键盘：← → 移动 · 空格 跳 · Shift 加速/火球 · P 暂停 · S 存档 · L 读档</div>
+  </div>
+
+  <div id="hint">
+    <div class="card">
+      <h3>横过来，画面才够大</h3>
+      <p>把手机横过来即可自动铺满。<br>如果画面不跟着转，多半是手机开了「竖屏锁定」——<br>点下面的按钮，锁定也没关系。</p>
+      <button id="bLand" class="primary">一键横屏（全屏 + 横屏）</button>
+      <button id="bForce">强制横屏（不跟随系统）</button>
+      <button id="bStay" class="ghost">就竖着玩</button>
+    </div>
   </div>
 
   <script>
@@ -559,7 +606,7 @@
         e.preventDefault();
         el.classList.add('on');
         Sound.ensure();
-        if (state === 'title' || state === 'gameover' || state === 'win') startGame();
+        if (state === 'title' || state === 'gameover' || state === 'win') { enterImmersive(); startGame(); }
         else if (state === 'paused') state = pausedFrom;
         if (act === 'jump') { if (!input.jump) input.jumpBuffer = JUMP_BUF; input.jump = true; }
         else if (act === 'run') { input.runPressed = true; input.run = true; }
@@ -592,14 +639,22 @@
         const r = titleRects[i];
         if (p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) { applyMenu(r); return; }
       }
+      enterImmersive();
       startGame();
       return;
     }
-    if (state === 'gameover' || state === 'win') startGame();
+    if (state === 'gameover' || state === 'win') { enterImmersive(); startGame(); }
     else if (state === 'paused') state = pausedFrom;
   });
 
   function canvasPos(e) {
+    // offsetX/offsetY 是元素局部坐标，页面被旋转（强制横屏）时依然正确
+    if (typeof e.offsetX === 'number' && isFinite(e.offsetX) && canvas.clientWidth) {
+      return {
+        x: e.offsetX / canvas.clientWidth * VW,
+        y: e.offsetY / canvas.clientHeight * VH
+      };
+    }
     const r = canvas.getBoundingClientRect();
     return {
       x: (e.clientX - r.left) / Math.max(1, r.width) * VW,
@@ -610,7 +665,7 @@
   function applyMenu(r) {
     if (r.act === 'mode') { twoPlayer = !twoPlayer; showToast(twoPlayer ? '双人轮流：掉命就换人' : '单人模式'); }
     else if (r.act === 'diff') { diff = r.val; showToast('难度：' + DIFFS[diff].label); }
-    else if (r.act === 'start') { startGame(); }
+    else if (r.act === 'start') { enterImmersive(); startGame(); }
   }
 
   function toggleMute() {
@@ -2052,34 +2107,133 @@
   if (bLoad) bLoad.addEventListener('click', function () { loadGame(); });
   if (bRestart) bRestart.addEventListener('click', function () { startGame(); });
   if (bFull) bFull.addEventListener('click', function () {
-    try {
-      if (!document.fullscreenElement) {
-        document.documentElement.requestFullscreen();
-        if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () {});
-      } else document.exitFullscreen();
-    } catch (e) {}
+    if (!document.fullscreenElement) enterImmersive();
+    else exitImmersive();
   });
 
   /* --------------------------------------------------------- 自适应缩放 */
   const stageEl = document.getElementById('stage');
   function fitCanvas() {
-    if (!stageEl || typeof stageEl.getBoundingClientRect !== 'function') return;
-    const r = stageEl.getBoundingClientRect();
-    if (!r || !r.width) return;
+    if (!stageEl) return;
+    // clientWidth/Height 是布局尺寸，不受 CSS transform（强制横屏）影响
+    let w0 = stageEl.clientWidth || 0;
+    let h0 = stageEl.clientHeight || 0;
+    if ((!w0 || !h0) && typeof stageEl.getBoundingClientRect === 'function') {
+      const r = stageEl.getBoundingClientRect();
+      if (r) { w0 = w0 || r.width; h0 = h0 || r.height; }
+    }
+    if (!w0 || !h0) return;
     const pad = 6;
-    let w = Math.max(200, r.width - pad * 2);
+    let w = Math.max(200, w0 - pad * 2);
     let h = w * VH / VW;
-    const maxH = Math.max(120, r.height - pad * 2);
+    const maxH = Math.max(120, h0 - pad * 2);
     if (h > maxH) { h = maxH; w = h * VW / VH; }
     canvas.style.width = Math.round(w) + 'px';
     canvas.style.height = Math.round(h) + 'px';
   }
+  function refit() { fitCanvas(); setTimeout(fitCanvas, 120); setTimeout(fitCanvas, 360); }
   fitCanvas();
   window.addEventListener('resize', fitCanvas);
-  window.addEventListener('orientationchange', function () { setTimeout(fitCanvas, 150); });
-  setTimeout(fitCanvas, 60);
-  setTimeout(fitCanvas, 400);
+  window.addEventListener('orientationchange', function () { setTimeout(refit, 60); });
   if (window.visualViewport) window.visualViewport.addEventListener('resize', fitCanvas);
+  if (typeof screen !== 'undefined' && screen && screen.orientation && screen.orientation.addEventListener) {
+    screen.orientation.addEventListener('change', function () { setTimeout(refit, 60); });
+  }
+  if (document.addEventListener) document.addEventListener('fullscreenchange', function () {
+    if (document.fullscreenElement) lockLandscape();
+    setTimeout(refit, 60);
+  });
+
+  /* ------------------------------------------------- 横屏 / 全屏沉浸模式 */
+  const isTouch = document.body.classList.contains('touch');
+  function isPortrait() {
+    if (window.matchMedia) return window.matchMedia('(orientation: portrait)').matches;
+    return window.innerHeight > window.innerWidth;
+  }
+  function lockLandscape() {
+    try {
+      if (typeof screen !== 'undefined' && screen && screen.orientation && screen.orientation.lock) {
+        const q = screen.orientation.lock('landscape');
+        if (q && q.catch) q.catch(function () {});
+      }
+    } catch (e) {}
+  }
+  function enterImmersive() {
+    if (!isTouch) return;
+    try {
+      const el = document.documentElement;
+      if (!document.fullscreenElement && el.requestFullscreen) {
+        const p = el.requestFullscreen();
+        if (p && p.catch) p.catch(function () {});
+      } else if (!document.fullscreenElement && el.webkitRequestFullscreen) {
+        el.webkitRequestFullscreen();
+      }
+    } catch (e) {}
+    lockLandscape();
+    setTimeout(lockLandscape, 350);
+    setTimeout(refit, 300);
+  }
+  function exitImmersive() {
+    try { if (document.exitFullscreen && document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
+    try {
+      if (typeof screen !== 'undefined' && screen && screen.orientation && screen.orientation.unlock) screen.orientation.unlock();
+    } catch (e) {}
+  }
+
+  /* ------------------------------------------------------ 竖屏引导 / 强制横屏 */
+  const hintEl = document.getElementById('hint');
+  function hideHint() { if (hintEl) hintEl.classList.remove('show'); }
+  function maybeShowHint() {
+    if (!hintEl || !isTouch) return;
+    let seen = false;
+    try { seen = localStorage.getItem('mario_land_hint') === '1'; } catch (e) {}
+    if (seen) return;
+    if (isPortrait() && state === 'title') hintEl.classList.add('show');
+  }
+  function dismissHint() {
+    hideHint();
+    try { localStorage.setItem('mario_land_hint', '1'); } catch (e) {}
+  }
+  const bLand = document.getElementById('bLand');
+  const bForce = document.getElementById('bForce');
+  const bStay = document.getElementById('bStay');
+  const rotateBtn = document.getElementById('rotate');
+  if (bLand) bLand.addEventListener('click', function () { enterImmersive(); dismissHint(); });
+  if (bStay) bStay.addEventListener('click', dismissHint);
+  if (bForce) bForce.addEventListener('click', function () {
+    document.body.classList.toggle('force-land');
+    dismissHint();
+    refit();
+    showToast(document.body.classList.contains('force-land') ? '已强制横屏：把手机横过来' : '已恢复跟随系统');
+  });
+  if (rotateBtn) rotateBtn.addEventListener('click', function () {
+    if (document.body.classList.contains('force-land')) {
+      document.body.classList.toggle('flip');
+      rotateBtn.textContent = document.body.classList.contains('flip') ? '↻ 再翻回去' : '↺ 方向不对？点我翻转';
+      refit();
+      return;
+    }
+    enterImmersive();
+    if (isPortrait()) {
+      document.body.classList.add('force-land');
+      rotateBtn.textContent = '↺ 方向不对？点我翻转';
+    }
+    refit();
+  });
+  if (window.matchMedia) {
+    const mq = window.matchMedia('(orientation: landscape)');
+    const onChange = function (e) {
+      if (e.matches && document.body.classList.contains('force-land')) {
+        document.body.classList.remove('force-land', 'flip');
+        if (rotateBtn) rotateBtn.textContent = '📱 点这里横屏玩';
+      }
+      hideHint();
+      refit();
+    };
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+    else if (mq.addListener) mq.addListener(onChange);
+  }
+  setTimeout(maybeShowHint, 500);
 
   /* ------------------------------------------------------ 调试 / 自测入口 */
   window.__mario = {
