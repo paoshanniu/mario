@@ -2200,6 +2200,7 @@
   const rotateBtn = document.getElementById('rotate');
   if (bLand) bLand.addEventListener('click', function () { enterImmersive(); dismissHint(); });
   if (bStay) bStay.addEventListener('click', dismissHint);
+  if (hintEl) hintEl.addEventListener('click', function (e) { if (e.target === hintEl) dismissHint(); });
   if (bForce) bForce.addEventListener('click', function () {
     document.body.classList.toggle('force-land');
     dismissHint();
